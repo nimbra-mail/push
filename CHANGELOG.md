@@ -5,6 +5,7 @@ Changes to Nimbra's push relay (push.nimbra.me). The format follows [Keep a Chan
 ## [Unreleased]
 
 ### Changed
+- Functions run in `iad1` (US East), next to the Upstash database.
 - The Redis store is read from the Vercel Upstash integration's `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the `UPSTASH_REDIS_REST_*` names still work).
 - `POST /v1/accounts` takes bodies up to 8 KB and access tokens up to 6144 characters, so Microsoft work and school accounts (whose Graph tokens are JWTs of a few KB) can register.
 

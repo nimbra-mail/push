@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "regions": ["iad1"],
   "rewrites": [
     { "source": "/v1/devices", "destination": "/api/devices" },
     { "source": "/v1/accounts", "destination": "/api/accounts" },
