@@ -19,4 +19,6 @@ export interface Deps {
   /** Keeps the function alive for work done after the response (Vercel's waitUntil). */
   waitUntil: (promise: Promise<unknown>) => void;
   now: () => number;
+  /** Waits `ms` (inside waitUntil work only; tests advance a fake clock instead). */
+  sleep: (ms: number) => Promise<void>;
 }

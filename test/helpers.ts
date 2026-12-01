@@ -36,7 +36,10 @@ export interface TestDeps extends Deps {
   apns: FakeApns;
   fetch: ReturnType<typeof vi.fn<typeof fetch>>;
   clock: { now: number };
-  /** Waits for everything handed to waitUntil. */
+  /**
+   * Waits for everything handed to waitUntil. Pending sleeps wake in order, each moving the
+   * clock to its end (never back).
+   */
   settle(): Promise<void>;
 }
 
@@ -44,6 +47,9 @@ export function makeDeps(): TestDeps {
   const clock = { now: Date.UTC(2026, 11, 1, 12, 0, 0) };
   const now = () => clock.now;
   const pending: Promise<unknown>[] = [];
+  const sleepers: { until: number; wake: () => void }[] = [];
+  // setImmediate runs after every queued microtask: the in-memory work has gone as far as it can.
+  const idle = () => new Promise<void>((resolve) => setImmediate(resolve));
   return {
     config: CONFIG,
     kv: new MemoryKv(now),
@@ -57,9 +63,24 @@ export function makeDeps(): TestDeps {
       pending.push(promise);
     },
     now,
+    sleep: (ms) =>
+      new Promise<void>((wake) => {
+        sleepers.push({ until: clock.now + ms, wake });
+      }),
     clock,
     settle: async () => {
-      while (pending.length > 0) await pending.shift();
+      for (;;) {
+        await idle();
+        if (sleepers.length > 0) {
+          sleepers.sort((a, b) => a.until - b.until);
+          const next = sleepers.shift()!;
+          clock.now = Math.max(clock.now, next.until);
+          next.wake();
+          continue;
+        }
+        if (pending.length === 0) return;
+        while (pending.length > 0) await pending.shift();
+      }
     },
   };
 }

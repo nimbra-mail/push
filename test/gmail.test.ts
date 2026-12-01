@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { addressKey } from '../src/crypto.js';
 import { postGmail } from '../src/routes/gmail.js';
-import { ADDRESS, BASE, gmailRequest, makeDeps, pubsubBody, pubsubToken } from './helpers.js';
-import { registerDevice, registerGmail } from './flows.js';
+import { postGraph } from '../src/routes/graph.js';
+import { ADDRESS, BASE, CONFIG, gmailRequest, makeDeps, pubsubBody, pubsubToken } from './helpers.js';
+import { graphNotification, registerDevice, registerGmail, registerGraph } from './flows.js';
 
 async function setup(mode: 'background' | 'alert' = 'background') {
   const deps = makeDeps();
@@ -131,5 +133,93 @@ describe('POST /v1/gmail: delivery', () => {
     await deps.settle();
     expect(deps.apns.sent).toEqual([]);
     expect(deps.kv.keys().some((k) => k.startsWith('gm:'))).toBe(false);
+  });
+});
+
+describe('POST /v1/gmail: burst coalescing', () => {
+  const historyIds = (deps: ReturnType<typeof makeDeps>) => deps.apns.sent.map((s) => JSON.parse(s.push.payload).n.h);
+
+  it('turns a burst of 5 within 4 s into a leading push and one trailing push', async () => {
+    const { deps } = await setup();
+    const start = deps.clock.now;
+    for (let i = 0; i < 5; i += 1) {
+      expect((await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 100 + i)), deps)).status).toBe(204);
+      deps.clock.now += 1_000;
+    }
+    await deps.settle();
+    expect(historyIds(deps)).toEqual(['100', '104']);
+    // The trailing push waits for the window that opened with the first one to close.
+    expect(deps.clock.now).toBe(start + 8_000);
+  });
+
+  it('answers 204 at once while the trailing push is still waiting', async () => {
+    const { deps } = await setup();
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 1)), deps);
+    deps.clock.now += 500;
+    const res = await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 2)), deps);
+    expect(res.status).toBe(204);
+    expect(deps.apns.sent).toHaveLength(1);
+    await deps.settle();
+    expect(deps.apns.sent).toHaveLength(2);
+  });
+
+  it('pushes each of two notifications 10 s apart', async () => {
+    const { deps } = await setup();
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 1)), deps);
+    await deps.settle();
+    deps.clock.now += 10_000;
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 2)), deps);
+    await deps.settle();
+    expect(historyIds(deps)).toEqual(['1', '2']);
+  });
+
+  it('never misses a notification that comes right after the trailing push', async () => {
+    const { deps } = await setup();
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 1)), deps);
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 2)), deps);
+    await deps.settle(); // trailing push at +8 s, which opens a new window
+    deps.clock.now += 1_000;
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 3)), deps);
+    expect(deps.apns.sent).toHaveLength(2);
+    await deps.settle();
+    expect(historyIds(deps)).toEqual(['1', '2', '3']);
+  });
+
+  it('coalesces each device on its own', async () => {
+    const deps = makeDeps();
+    const phone = await registerDevice(deps);
+    await registerGmail(deps, phone, 'phone-hint');
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 1)), deps);
+    await deps.settle();
+    // A second device joins mid-window: its first push is a leading one.
+    const ipad = await registerDevice(deps);
+    await registerGmail(deps, ipad, 'ipad-hint');
+    deps.clock.now += 1_000;
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 2)), deps);
+    await deps.settle();
+    const tokens = deps.apns.sent.map((s) => s.target.token);
+    expect(tokens.filter((t) => t === phone.apnsToken)).toHaveLength(2);
+    expect(tokens.filter((t) => t === ipad.apnsToken)).toHaveLength(1);
+  });
+
+  it('skips the trailing push when the device left during the window', async () => {
+    const { deps, device } = await setup();
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 1)), deps);
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, 2)), deps);
+    await deps.kv.hdel(`gm:${addressKey(CONFIG.addressHmacKey, ADDRESS)}`, device.id);
+    await deps.settle();
+    expect(deps.apns.sent).toHaveLength(1);
+  });
+
+  it('leaves Graph alone: each notification is its own message', async () => {
+    const deps = makeDeps();
+    const device = await registerDevice(deps);
+    const sub = await registerGraph(deps, device);
+    for (let i = 0; i < 5; i += 1) {
+      const res = await postGraph(new Request(`${BASE}/v1/graph`, { method: 'POST', body: graphNotification(sub, `msg-${i}`) }), deps);
+      expect(res.status).toBe(202);
+    }
+    await deps.settle();
+    expect(deps.apns.sent).toHaveLength(5);
   });
 });

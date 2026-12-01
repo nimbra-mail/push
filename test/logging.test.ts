@@ -103,6 +103,9 @@ describe('logging', () => {
     }
     expect(lines.some((l) => l.includes('"apnsReason":"BadTopic"'))).toBe(true);
     expect(lines.some((l) => l.includes('"outcome":"error.Error"'))).toBe(true);
+    // The Gmail burst above went through coalescing, and those lines are checked too.
+    expect(lines.some((l) => l.includes('"outcome":"coalesced"'))).toBe(true);
+    expect(lines.some((l) => l.includes('"outcome":"trailing"'))).toBe(true);
   });
 
   it('drops fields outside the allowlist and values that are not plain words', () => {

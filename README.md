@@ -65,7 +65,8 @@ The relay knows that *some* account changed, and which device to wake. Nothing m
   address; the server refuses a hint containing `@`.
 - **What is stored**, all in Redis and all with a TTL: the address HMAC, Graph subscription
   ids, device ids, APNs tokens, the SHA-256 of each device secret and of each Graph
-  clientState, the last Gmail history id per address, and rate limit counters.
+  clientState, the last Gmail history id per address, Gmail burst windows (seconds), and
+  rate limit counters.
 - **Logs** go through one helper with a fixed set of fields (`event`, `route`, `outcome`,
   `provider`, `count`, `apnsReason`, `ms`). Addresses, HMACs, tokens, device tokens, ids,
   clientStates, bodies and upstream error messages never reach a log line.
@@ -109,6 +110,13 @@ deleted.
   per device. Over the limit: 429.
 - Pushes: 120 an hour per registration (a Gmail address or a Graph subscription); the rest
   are dropped quietly.
+- Gmail bursts: Pub/Sub often sends several notifications for one mailbox change, and iOS
+  budgets silent pushes, so each device gets at most one Gmail push per 8 second window. The
+  first notification pushes at once and opens the window; the first one inside an open
+  window schedules one trailing push for when it closes (with the newest historyId), so
+  mail that arrived meanwhile is never missed; the rest are dropped. The trailing push
+  opens the next window and counts against the hourly limit. Pub/Sub still gets its 204 at
+  once. Graph is not coalesced: each of its notifications is a new message.
 
 ## Environment
 

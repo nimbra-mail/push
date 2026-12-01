@@ -46,9 +46,30 @@ describe('rate limits', () => {
     const deps = makeDeps();
     const device = await registerDevice(deps);
     await registerGmail(deps, device);
+    // Spaced past the coalescing window, so each one would push.
     for (let i = 1; i <= 125; i += 1) {
       expect((await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, i)), deps)).status).toBe(204);
+      deps.clock.now += 9_000;
     }
+    await deps.settle();
+    expect(deps.apns.sent).toHaveLength(120);
+  });
+
+  it('pushes: the trailing push of a burst counts against the limit too', async () => {
+    const deps = makeDeps();
+    const device = await registerDevice(deps);
+    await registerGmail(deps, device);
+    let id = 1;
+    for (let i = 0; i < 60; i += 1) {
+      // A burst: a leading and a trailing push, both counted.
+      await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, id++)), deps);
+      await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, id++)), deps);
+      await deps.settle();
+      deps.clock.now += 9_000;
+    }
+    expect(deps.apns.sent).toHaveLength(120);
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, id++)), deps);
+    await postGmail(await gmailRequest(deps, pubsubBody(ADDRESS, id++)), deps);
     await deps.settle();
     expect(deps.apns.sent).toHaveLength(120);
   });

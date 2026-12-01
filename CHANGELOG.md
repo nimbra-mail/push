@@ -5,6 +5,7 @@ Changes to Nimbra's push relay (push.nimbra.me). The format follows [Keep a Chan
 ## [Unreleased]
 
 ### Changed
+- Gmail pushes are coalesced per device: at most one per 8 second window, plus one trailing push after a burst (with the newest historyId), so a burst of Pub/Sub notifications for one change no longer spends the device's silent push budget. Graph is unchanged.
 - Functions run in `iad1` (US East), next to the Upstash database.
 - The Redis store is read from the Vercel Upstash integration's `KV_REST_API_URL` and `KV_REST_API_TOKEN` (the `UPSTASH_REDIS_REST_*` names still work).
 - `POST /v1/accounts` takes bodies up to 8 KB and access tokens up to 6144 characters, so Microsoft work and school accounts (whose Graph tokens are JWTs of a few KB) can register.

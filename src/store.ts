@@ -10,6 +10,8 @@ import type { Env, GmailMode } from './validate.js';
  *   gh:{hmac}       last Gmail historyId pushed for the address               8 d, refreshed
  *   gr:{subId}      Graph registration JSON {deviceId, hint, clientStateHash} exp + 1 h
  *   gn:{hash}       Graph notification seen (subscription + message)          10 min
+ *   gw:{hmac}:{dev} Gmail push window for one device; value = its end (ms)    8 s
+ *   gt:{hmac}:{dev} a trailing Gmail push is scheduled for the device         10 s
  *   rl:*            rate limit windows (Upstash Ratelimit)
  */
 export const DEVICE_TTL_MS = 60 * 86_400_000;
@@ -17,6 +19,10 @@ export const GMAIL_GRACE_MS = 86_400_000;
 export const GRAPH_GRACE_MS = 3_600_000;
 export const HISTORY_TTL_MS = 8 * 86_400_000;
 export const DEDUPE_TTL_MS = 10 * 60_000;
+/** At most one Gmail push per device per window; a burst inside it gets one trailing push. */
+export const GMAIL_WINDOW_MS = 8_000;
+/** How long the trailing-push claim outlives the window, in case its function dies. */
+export const GMAIL_TRAILING_SLACK_MS = 2_000;
 
 export interface Device {
   secretHash: string;
@@ -38,6 +44,8 @@ export const keys = {
   history: (hmac: string) => `gh:${hmac}`,
   graph: (subscriptionId: string) => `gr:${subscriptionId}`,
   graphSeen: (hash: string) => `gn:${hash}`,
+  gmailWindow: (hmac: string, deviceId: string) => `gw:${hmac}:${deviceId}`,
+  gmailTrailing: (hmac: string, deviceId: string) => `gt:${hmac}:${deviceId}`,
 };
 
 function parse<T>(raw: string | null, check: (value: Record<string, unknown>) => boolean): T | null {

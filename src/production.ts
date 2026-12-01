@@ -31,6 +31,7 @@ function productionDeps(): Deps {
       waitUntil(promise);
     },
     now: Date.now,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };
   return deps;
 }
