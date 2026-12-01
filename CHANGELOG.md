@@ -4,6 +4,9 @@ Changes to Nimbra's push relay (push.nimbra.me). The format follows [Keep a Chan
 
 ## [Unreleased]
 
+### Changed
+- `POST /v1/accounts` takes bodies up to 8 KB and access tokens up to 6144 characters, so Microsoft work and school accounts (whose Graph tokens are JWTs of a few KB) can register.
+
 ### Added
 - **The push relay, API v1.** Devices register with a device id and secret (`POST`/`DELETE /v1/devices`), then each account with a one-time ownership proof (`POST`/`DELETE /v1/accounts`): Google tokeninfo for Gmail, the subscription itself for Microsoft Graph. The token is used once and dropped.
 - **Gmail through Pub/Sub** (`POST /v1/gmail`): the push's OIDC token is checked against Google's keys, audience and invoker account; an older or repeated historyId is dropped; unknown addresses get the same 204.

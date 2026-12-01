@@ -118,6 +118,18 @@ describe('POST /v1/accounts (Graph)', () => {
     expect(stored).not.toContain(GRAPH_TOKEN);
   });
 
+  it('takes a work account JWT of a few KB (body up to 8 KB) and a re-POST of the same clientState', async () => {
+    const deps = makeDeps();
+    const device = await registerDevice(deps);
+    const body = graphBody(deps, { accessToken: 'eyJ' + 'a'.repeat(4500) });
+    const subscription = (id: string) =>
+      jsonResponse(200, { id, notificationUrl: `${CONFIG.publicBaseUrl}/v1/graph` });
+    for (let i = 0; i < 2; i++) {
+      deps.fetch.mockResolvedValueOnce(subscription(body.subscriptionId as string));
+      expect((await postAccounts(deviceRequest('POST', '/v1/accounts', device, body), deps)).status).toBe(204);
+    }
+  });
+
   it('refuses a subscription Graph does not know (404 -> 403)', async () => {
     const deps = makeDeps();
     const device = await registerDevice(deps);

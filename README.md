@@ -72,7 +72,7 @@ The relay knows that *some* account changed, and which device to wake. Nothing m
 
 ## API (v1)
 
-All bodies are JSON, at most 4 KB (Graph notification batches up to 64 KB). The full
+All bodies are JSON, at most 4 KB (`POST /v1/accounts` up to 8 KB, for work account tokens; Graph notification batches up to 64 KB). The full
 contract, shared with the client in `nimbra-core`, is summed up here.
 
 Device calls carry `X-Nimbra-Device: <uuid v4>` and `Authorization: Bearer <device secret>`

@@ -61,7 +61,7 @@ export function clientState(value: unknown): string | undefined {
 }
 
 export function accessToken(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length >= 16 && value.length <= 3072 && /^[\x21-\x7e]+$/.test(value)
+  return typeof value === 'string' && value.length >= 16 && value.length <= 6144 && /^[\x21-\x7e]+$/.test(value)
     ? value
     : undefined;
 }

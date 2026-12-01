@@ -1,6 +1,6 @@
 import { addressKey, sha256Hex } from '../crypto.js';
 import type { Deps } from '../deps.js';
-import { HttpError, empty, json, readJson } from '../http.js';
+import { ACCOUNTS_BODY_LIMIT, HttpError, empty, json, readJson } from '../http.js';
 import { proveGmail, proveGraph, type Proof } from '../proofs.js';
 import { addGmail, addGraph, removeGmail, removeGraph, touchDevice } from '../store.js';
 import * as v from '../validate.js';
@@ -15,7 +15,7 @@ function check(proof: Proof): void {
 export const postAccounts = route('accounts.post', async (request: Request, deps: Deps) => {
   await limitIp(request, deps);
   const { deviceId } = await authenticate(request, deps);
-  const body = await readJson(request);
+  const body = await readJson(request, ACCOUNTS_BODY_LIMIT);
   if (!v.isObject(body)) throw new HttpError(400);
   const now = deps.now();
   const provider = v.provider(body.provider);

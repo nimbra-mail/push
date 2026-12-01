@@ -4,6 +4,8 @@ import { ipAddress } from '@vercel/functions';
 export const BODY_LIMIT = 4 * 1024;
 /** Graph batches several notifications in one body, so its webhooks get more room. */
 export const GRAPH_BODY_LIMIT = 64 * 1024;
+/** POST /v1/accounts: work and school Graph access tokens are JWTs of up to a few KB. */
+export const ACCOUNTS_BODY_LIMIT = 8 * 1024;
 
 const BASE_HEADERS = { 'Cache-Control': 'no-store' };
 
