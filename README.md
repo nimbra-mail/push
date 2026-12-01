@@ -118,7 +118,7 @@ deleted.
 | `APNS_TEAM_ID` | The Apple developer team id |
 | `APNS_TOPIC` | The app's bundle id (`com.riangle.nimbra`) |
 | `APNS_PRIVATE_KEY` | The `.p8` key's PEM (escaped `\n` newlines are fine). Never commit it |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis, set by the Vercel integration |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Upstash Redis, set by the Vercel integration (`UPSTASH_REDIS_REST_URL` and `_TOKEN` work too) |
 | `ADDRESS_HMAC_KEY` | At least 32 random characters (`openssl rand -base64 48`). Changing it orphans every Gmail registration until the apps register again |
 | `GOOGLE_CLIENT_IDS` | Comma-separated OAuth client ids whose tokens may register Gmail accounts |
 | `PUBSUB_AUDIENCE` | The OIDC audience set on the Pub/Sub push subscription: `PUBLIC_BASE_URL/v1/gmail` |
@@ -163,7 +163,7 @@ vercel dev
 ## Deploy
 
 1. A Vercel project from this repo (framework preset: Other), domain `push.nimbra.me`.
-2. The Upstash Redis integration on the project (sets `UPSTASH_REDIS_REST_*`).
+2. The Upstash Redis integration on the project (sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`).
 3. The other variables above, for Production (and Preview if previews should work).
    Mark `APNS_PRIVATE_KEY` and `ADDRESS_HMAC_KEY` sensitive.
 4. Pushes to `main` deploy to production.
