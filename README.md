@@ -1,14 +1,55 @@
-# Nimbra push
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/icon-dark.png" />
+    <img src=".github/assets/icon-light.png" alt="Nimbra" width="128" height="128" />
+  </picture>
 
-The push relay behind [Nimbra](https://nimbra.me)'s iOS app, at `push.nimbra.me`. It turns
-"new mail" signals from Gmail (Google Cloud Pub/Sub push) and Microsoft Graph (change
-notifications) into Apple push notifications, so the iPhone hears about new mail the moment
-it arrives.
+  <h1>Nimbra push</h1>
 
-TypeScript on Vercel Functions (Node.js runtime, no framework), Upstash Redis for state,
-HTTP/2 straight to APNs.
+  <p><strong>New mail the moment it arrives. Never the mail itself.</strong></p>
 
-## Privacy model
+  <p>
+    The push relay behind <a href="https://github.com/nimbra-mail/ios">Nimbra for iOS</a>, at <code>push.nimbra.me</code>.<br />
+    It turns Gmail and Outlook's "something changed" signals into Apple push notifications, and the iPhone fetches the mail itself.
+  </p>
+
+  <p>
+    <img src="https://img.shields.io/badge/TypeScript-5-3178c6?style=flat&logo=typescript&logoColor=white" alt="TypeScript" />
+    <img src="https://img.shields.io/badge/runtime-Vercel%20Functions-black?style=flat&logo=vercel" alt="Vercel Functions" />
+    <img src="https://img.shields.io/badge/store-Upstash%20Redis-00e9a3?style=flat&logo=redis&logoColor=white" alt="Upstash Redis" />
+    <img src="https://img.shields.io/badge/push-Gmail%20%C2%B7%20Outlook%20%E2%86%92%20APNs-555?style=flat" alt="Gmail and Outlook to APNs" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639?style=flat" alt="MIT license" /></a>
+    <a href="https://discord.gg/ApBTVTSTBm"><img src="https://img.shields.io/badge/chat-Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
+  </p>
+
+  <p>
+    <a href="#how-it-works">How it works</a> ·
+    <a href="#privacy">Privacy</a> ·
+    <a href="#api-v1">API</a> ·
+    <a href="#local-development">Development</a> ·
+    <a href="#deploy">Deploy</a> ·
+    <a href="CONTRIBUTING.md">Contributing</a> ·
+    <a href="https://discord.gg/ApBTVTSTBm">Discord</a>
+  </p>
+</div>
+
+## How it works
+
+1. **The iPhone asks the provider to watch its Inbox**, with its own sign-in: a Gmail watch on a
+   Google Cloud Pub/Sub topic, or a Microsoft Graph subscription to new messages.
+2. **The provider tells the relay** that a mailbox changed. Gmail sends an address and a history
+   id; Graph sends a subscription id and a message id. No subject, no sender, no body.
+3. **The relay wakes the right iPhone** through APNs, with an opaque hint for the account.
+4. **The iPhone fetches what's new itself**, straight from Gmail or Outlook, and shows the sender
+   and subject.
+
+IMAP accounts have no push to listen to; the app checks them in the background.
+
+It runs as TypeScript on Vercel Functions (Node.js runtime, no framework), with Upstash Redis for
+state and HTTP/2 straight to APNs. The mail engine's client for it lives in
+[core](https://github.com/nimbra-mail/core).
+
+## Privacy
 
 The relay knows that *some* account changed, and which device to wake. Nothing more.
 
@@ -166,6 +207,13 @@ gcloud pubsub subscriptions create gmail-push-relay --project $PROJECT \
 Then set `PUBSUB_AUDIENCE=https://push.nimbra.me/v1/gmail` and
 `PUBSUB_SERVICE_ACCOUNT=$INVOKER`. The app watches the mailbox with
 `topicName: projects/<project id>/topics/gmail-push`.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has how to work on it and the commit style
+([Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)). Found a security problem? Report it
+privately: see [SECURITY.md](SECURITY.md).
+Questions or ideas? Talk to us on [Discord](https://discord.gg/ApBTVTSTBm).
 
 ## License
 
