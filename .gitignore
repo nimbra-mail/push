@@ -1,0 +1,16 @@
+node_modules/
+.vercel/
+coverage/
+.DS_Store
+
+# Secrets: environment files (the example has placeholders only) and APNs keys.
+.env*
+!.env.example
+*.p8
+*.pem
+
+# Plans and notes kept locally
+tasks/
+
+# Local notes, kept outside the repo
+CLAUDE.md

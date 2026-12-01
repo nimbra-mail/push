@@ -1,0 +1,23 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "rewrites": [
+    { "source": "/v1/devices", "destination": "/api/devices" },
+    { "source": "/v1/accounts", "destination": "/api/accounts" },
+    { "source": "/v1/gmail", "destination": "/api/gmail" },
+    { "source": "/v1/graph/lifecycle", "destination": "/api/graph-lifecycle" },
+    { "source": "/v1/graph", "destination": "/api/graph" }
+  ],
+  "functions": {
+    "api/*.ts": { "maxDuration": 30 }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    }
+  ]
+}

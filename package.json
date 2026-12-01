@@ -1,0 +1,28 @@
+{
+  "name": "nimbra-push",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Nimbra's push relay: new-mail signals from Gmail and Microsoft Graph to iPhones over APNs.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@upstash/ratelimit": "2.2.2",
+    "@upstash/redis": "1.41.0",
+    "@vercel/functions": "3.11.4",
+    "jose": "6.2.18"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  },
+  "packageManager": "pnpm@12.18.0"
+}

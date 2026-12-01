@@ -1,0 +1,172 @@
+# Nimbra push
+
+The push relay behind [Nimbra](https://nimbra.me)'s iOS app, at `push.nimbra.me`. It turns
+"new mail" signals from Gmail (Google Cloud Pub/Sub push) and Microsoft Graph (change
+notifications) into Apple push notifications, so the iPhone hears about new mail the moment
+it arrives.
+
+TypeScript on Vercel Functions (Node.js runtime, no framework), Upstash Redis for state,
+HTTP/2 straight to APNs.
+
+## Privacy model
+
+The relay knows that *some* account changed, and which device to wake. Nothing more.
+
+- **No mail.** Gmail's notification carries an address and a history id; Graph's carries a
+  subscription id and a message id. The relay forwards the id to the device, which fetches
+  the mail itself, over its own connection.
+- **No OAuth tokens kept.** At registration the app sends an access token once, so the relay
+  can check the app really owns the account (Google tokeninfo, or reading the Graph
+  subscription). The token is used for that one request and dropped: never stored, never
+  logged.
+- **No addresses kept.** A Gmail address is stored only as an HMAC (`ADDRESS_HMAC_KEY`) of
+  its lowercase form. Push payloads carry an opaque per-account hint from the app, never an
+  address; the server refuses a hint containing `@`.
+- **What is stored**, all in Redis and all with a TTL: the address HMAC, Graph subscription
+  ids, device ids, APNs tokens, the SHA-256 of each device secret and of each Graph
+  clientState, the last Gmail history id per address, and rate limit counters.
+- **Logs** go through one helper with a fixed set of fields (`event`, `route`, `outcome`,
+  `provider`, `count`, `apnsReason`, `ms`). Addresses, HMACs, tokens, device tokens, ids,
+  clientStates, bodies and upstream error messages never reach a log line.
+
+## API (v1)
+
+All bodies are JSON, at most 4 KB (Graph notification batches up to 64 KB). The full
+contract, shared with the client in `nimbra-core`, is summed up here.
+
+Device calls carry `X-Nimbra-Device: <uuid v4>` and `Authorization: Bearer <device secret>`
+(32 random bytes, base64url). The first `POST /v1/devices` stores the secret's SHA-256;
+every later call must present the same secret.
+
+| Endpoint | What | Replies |
+| --- | --- | --- |
+| `POST /v1/devices` | `{ apnsToken, env: "sandbox" \| "production", gmailMode: "background" \| "alert" }`: creates or updates the device (TTL 60 days, refreshed on every call) | 204; 400, 401, 413, 429 |
+| `DELETE /v1/devices` | Forgets the device and every registration it holds | 204; 401, 404, 429 |
+| `POST /v1/accounts` | Gmail: `{ provider: "gmail", email, accessToken, hint, expiresAt }`, proved with tokeninfo (`azp` or `aud` in `GOOGLE_CLIENT_IDS`, same verified address). Graph: `{ provider: "graph", subscriptionId, clientState, accessToken, hint, expiresAt }`, proved by reading the subscription (its `notificationUrl` must be `PUBLIC_BASE_URL/v1/graph`) | 204; 400, 401, 403 (proof failed), 404 (unknown device), 429, 502 (Google or Microsoft unreachable) |
+| `DELETE /v1/accounts` | `{ provider: "gmail", email }` or `{ provider: "graph", subscriptionId }` | 200 `{ "remaining": n }`: devices still registered for the Gmail address (Graph: 0) |
+| `POST /v1/gmail` | Pub/Sub push, OIDC-authenticated. Drops a history id not newer than the last one seen | 204 always once authenticated (also for unknown addresses); 401 |
+| `POST /v1/graph` | `?validationToken=` echo (`text/plain`), or change notifications: clientState checked in constant time, dedupe on subscription and message for 10 minutes | 200 (echo), 202 |
+| `POST /v1/graph/lifecycle` | Same echo; `reauthorizationRequired`, `subscriptionRemoved` and `missed` send the device a renew push | 200 (echo), 202 |
+
+### APNs payloads (topic `com.riangle.nimbra`)
+
+`n.v` is the payload version, `n.a` the app's hint.
+
+| Push | Type, priority | Payload |
+| --- | --- | --- |
+| Graph new message | alert, 10 | `{"aps":{"alert":{"title":"Nimbra","body":"New message"},"mutable-content":1,"sound":"default"},"n":{"v":1,"p":"m","a":"<hint>","m":"<message id>"}}` |
+| Gmail change, `background` mode | background, 5 | `{"aps":{"content-available":1},"n":{"v":1,"p":"g","a":"<hint>","h":"<historyId>"}}` |
+| Gmail change, `alert` mode | alert, 10 | the Graph alert with `"p":"g","h":"<historyId>"` and no `m` |
+| Renew request | background, 5 | `{"aps":{"content-available":1},"n":{"v":1,"p":"r","a":"<hint>"}}` |
+
+When APNs answers 410, or 400 `BadDeviceToken`, the device and all its registrations are
+deleted.
+
+### Limits
+
+- Registration (`/v1/devices`, `/v1/accounts`): 10 a minute per IP, and `POST`s 30 a day
+  per device. Over the limit: 429.
+- Pushes: 120 an hour per registration (a Gmail address or a Graph subscription); the rest
+  are dropped quietly.
+
+## Environment
+
+| Variable | What |
+| --- | --- |
+| `APNS_KEY_ID` | The APNs auth key's id |
+| `APNS_TEAM_ID` | The Apple developer team id |
+| `APNS_TOPIC` | The app's bundle id (`com.riangle.nimbra`) |
+| `APNS_PRIVATE_KEY` | The `.p8` key's PEM (escaped `\n` newlines are fine). Never commit it |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis, set by the Vercel integration |
+| `ADDRESS_HMAC_KEY` | At least 32 random characters (`openssl rand -base64 48`). Changing it orphans every Gmail registration until the apps register again |
+| `GOOGLE_CLIENT_IDS` | Comma-separated OAuth client ids whose tokens may register Gmail accounts |
+| `PUBSUB_AUDIENCE` | The OIDC audience set on the Pub/Sub push subscription: `PUBLIC_BASE_URL/v1/gmail` |
+| `PUBSUB_SERVICE_ACCOUNT` | The invoker service account's email |
+| `PUBLIC_BASE_URL` | The public origin, `https://push.nimbra.me`, no trailing slash |
+
+`.env.example` lists them with placeholders.
+
+## Local development
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm test
+```
+
+The tests run offline: an in-memory store and rate limiter, a fake APNs sender (and a
+loopback HTTP/2 server for the real one), a local key set for the Pub/Sub tokens, and a
+stubbed `fetch`.
+
+To run the functions locally, link the project and pull its development env into
+`.env.local` (ignored by git), then start the dev server:
+
+```bash
+vercel link
+vercel env pull .env.local
+vercel dev
+```
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `api/` | One Vercel Function per route; `vercel.json` rewrites `/v1/*` to them |
+| `src/routes/` | The handlers, taking a `Request` and their dependencies (`Deps`) |
+| `src/store.ts` | The Redis layout and every read and write, behind the small `Kv` interface |
+| `src/apns.ts` | Payloads, the provider token, the HTTP/2 sender |
+| `src/proofs.ts` | Ownership proofs (tokeninfo, Graph subscription) |
+| `src/log.ts` | The only logger |
+| `test/` | Vitest |
+
+## Deploy
+
+1. A Vercel project from this repo (framework preset: Other), domain `push.nimbra.me`.
+2. The Upstash Redis integration on the project (sets `UPSTASH_REDIS_REST_*`).
+3. The other variables above, for Production (and Preview if previews should work).
+   Mark `APNS_PRIVATE_KEY` and `ADDRESS_HMAC_KEY` sensitive.
+4. Pushes to `main` deploy to production.
+
+## Google Cloud Pub/Sub setup
+
+Gmail publishes mailbox changes to a Pub/Sub topic; a push subscription delivers them here,
+signed with an OIDC token from a service account that has no keys.
+
+```bash
+PROJECT=<project id>
+PROJECT_NUMBER=<project number>
+INVOKER=nimbra-push-invoker@$PROJECT.iam.gserviceaccount.com
+
+gcloud services enable pubsub.googleapis.com --project $PROJECT
+
+# The topic Gmail publishes to, and Gmail's right to publish.
+gcloud pubsub topics create gmail-push --project $PROJECT
+gcloud pubsub topics add-iam-policy-binding gmail-push --project $PROJECT \
+  --member serviceAccount:gmail-api-push@system.gserviceaccount.com \
+  --role roles/pubsub.publisher
+
+# The invoker: an identity for the push, with no keys (never create one).
+gcloud iam service-accounts create nimbra-push-invoker --project $PROJECT \
+  --display-name "Nimbra push invoker"
+# Pub/Sub's service agent mints the invoker's OIDC tokens.
+gcloud iam service-accounts add-iam-policy-binding $INVOKER --project $PROJECT \
+  --member serviceAccount:service-$PROJECT_NUMBER@gcp-sa-pubsub.iam.gserviceaccount.com \
+  --role roles/iam.serviceAccountTokenCreator
+
+# The push subscription, authenticated with OIDC (audience = PUBLIC_BASE_URL/v1/gmail).
+gcloud pubsub subscriptions create gmail-push-relay --project $PROJECT \
+  --topic gmail-push \
+  --push-endpoint https://push.nimbra.me/v1/gmail \
+  --push-auth-service-account $INVOKER \
+  --push-auth-token-audience https://push.nimbra.me/v1/gmail \
+  --ack-deadline 10 \
+  --expiration-period never
+```
+
+Then set `PUBSUB_AUDIENCE=https://push.nimbra.me/v1/gmail` and
+`PUBSUB_SERVICE_ACCOUNT=$INVOKER`. The app watches the mailbox with
+`topicName: projects/<project id>/topics/gmail-push`.
+
+## License
+
+[MIT](LICENSE)
