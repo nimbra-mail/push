@@ -19,7 +19,7 @@
     <img src="https://img.shields.io/badge/store-Upstash%20Redis-00e9a3?style=flat&logo=redis&logoColor=white" alt="Upstash Redis" />
     <img src="https://img.shields.io/badge/push-Gmail%20%C2%B7%20Outlook%20%E2%86%92%20APNs-555?style=flat" alt="Gmail and Outlook to APNs" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639?style=flat" alt="MIT license" /></a>
-    <a href="https://discord.gg/ApBTVTSTBm"><img src="https://img.shields.io/badge/chat-Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
+    <a href="https://discord.gg/PrwU5TmgMx"><img src="https://img.shields.io/badge/chat-Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
   </p>
 
   <p>
@@ -29,7 +29,7 @@
     <a href="#local-development">Development</a> ·
     <a href="#deploy">Deploy</a> ·
     <a href="CONTRIBUTING.md">Contributing</a> ·
-    <a href="https://discord.gg/ApBTVTSTBm">Discord</a>
+    <a href="https://discord.gg/PrwU5TmgMx">Discord</a>
   </p>
 </div>
 
@@ -221,7 +221,7 @@ Then set `PUBSUB_AUDIENCE=https://push.nimbra.me/v1/gmail` and
 [CONTRIBUTING.md](CONTRIBUTING.md) has how to work on it and the commit style
 ([Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)). Found a security problem? Report it
 privately: see [SECURITY.md](SECURITY.md).
-Questions or ideas? Talk to us on [Discord](https://discord.gg/ApBTVTSTBm).
+Questions or ideas? Talk to us on [Discord](https://discord.gg/PrwU5TmgMx).
 
 ## License
 
