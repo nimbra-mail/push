@@ -30,4 +30,4 @@ Commits and pull request titles follow [Conventional Commits](https://www.conven
 (`feat: …`, `fix: …`), with a lowercase description and no trailing period. Every change adds a line under
 `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 
-Questions or ideas? Talk to us on [Discord](https://discord.gg/PrwU5TmgMx).
+Questions or ideas? Talk to us on [Discord](https://nimbra.me/discord).
