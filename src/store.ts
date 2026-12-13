@@ -1,17 +1,22 @@
 import { digestsEqual } from './crypto.js';
 import type { Kv } from './kv.js';
-import type { Env, GmailMode } from './validate.js';
+import type { Slot } from './coalesce.js';
+import type { Env, Folders, GmailMode } from './validate.js';
 
 /**
  * Redis layout (every key expires):
  *   dev:{deviceId}  device JSON {secretHash, apnsToken, env, gmailMode}       60 d, refreshed
  *   dk:{deviceId}   set of the registration keys the device holds           60 d, refreshed
- *   gm:{hmac}       hash deviceId -> {hint, exp}                     last exp + 1 d
+ *   gm:{hmac}       hash deviceId -> {hint, exp, f?}                 last exp + 1 d
  *   gh:{hmac}       last Gmail historyId pushed for the address               8 d, refreshed
- *   gr:{subId}      Graph registration JSON {deviceId, hint, clientStateHash} exp + 1 h
+ *   gr:{subId}      Graph registration JSON {deviceId, hint, clientStateHash, f?}  exp + 1 h
  *   gn:{hash}       Graph notification seen (subscription + message)          10 min
  *   gw:{hmac}:{dev} Gmail push window for one device; value = its end (ms)    8 s
  *   gt:{hmac}:{dev} a trailing Gmail push is scheduled for the device         10 s
+ *   fw:{subId}      all-folders Graph push window; value = its end (ms)       8 s
+ *   ft:{subId}      a trailing all-folders Graph push is scheduled            10 s
+ *
+ * `f` is `"all"` for a registration that notifies about every folder; absent is the inbox.
  *   rl:*            rate limit windows (Upstash Ratelimit)
  */
 export const DEVICE_TTL_MS = 60 * 86_400_000;
@@ -19,10 +24,6 @@ export const GMAIL_GRACE_MS = 86_400_000;
 export const GRAPH_GRACE_MS = 3_600_000;
 export const HISTORY_TTL_MS = 8 * 86_400_000;
 export const DEDUPE_TTL_MS = 10 * 60_000;
-/** At most one Gmail push per device per window; a burst inside it gets one trailing push. */
-export const GMAIL_WINDOW_MS = 8_000;
-/** How long the trailing-push claim outlives the window, in case its function dies. */
-export const GMAIL_TRAILING_SLACK_MS = 2_000;
 
 export interface Device {
   secretHash: string;
@@ -35,6 +36,13 @@ export interface GraphRegistration {
   deviceId: string;
   hint: string;
   clientStateHash: string;
+  /** `"all"`: the subscription covers every folder. Absent: the inbox. */
+  f?: 'all';
+}
+
+/** The folders a stored registration notifies about. */
+export function foldersOf(entry: { f?: unknown }): Folders {
+  return entry.f === 'all' ? 'all' : 'inbox';
 }
 
 export const keys = {
@@ -46,7 +54,19 @@ export const keys = {
   graphSeen: (hash: string) => `gn:${hash}`,
   gmailWindow: (hmac: string, deviceId: string) => `gw:${hmac}:${deviceId}`,
   gmailTrailing: (hmac: string, deviceId: string) => `gt:${hmac}:${deviceId}`,
+  graphWindow: (subscriptionId: string) => `fw:${subscriptionId}`,
+  graphTrailing: (subscriptionId: string) => `ft:${subscriptionId}`,
 };
+
+/** The coalescing slot for one device's Gmail address. */
+export function gmailSlot(hmac: string, deviceId: string): Slot {
+  return { window: keys.gmailWindow(hmac, deviceId), trailing: keys.gmailTrailing(hmac, deviceId) };
+}
+
+/** The coalescing slot for an all-folders Graph subscription (it has one device). */
+export function graphSlot(subscriptionId: string): Slot {
+  return { window: keys.graphWindow(subscriptionId), trailing: keys.graphTrailing(subscriptionId) };
+}
 
 function parse<T>(raw: string | null, check: (value: Record<string, unknown>) => boolean): T | null {
   if (raw === null) return null;
@@ -88,6 +108,13 @@ export function secretMatches(device: Device, secretHash: string): boolean {
 interface GmailEntry {
   hint: string;
   exp: number;
+  f?: 'all';
+}
+
+export interface GmailTarget {
+  deviceId: string;
+  hint: string;
+  folders: Folders;
 }
 
 function gmailEntry(raw: string): GmailEntry | null {
@@ -95,13 +122,13 @@ function gmailEntry(raw: string): GmailEntry | null {
 }
 
 /** Live Gmail registrations for an address; expired ones are dropped on the way. */
-export async function gmailTargets(kv: Kv, hmac: string, now: number): Promise<{ deviceId: string; hint: string }[]> {
+export async function gmailTargets(kv: Kv, hmac: string, now: number): Promise<GmailTarget[]> {
   const all = await kv.hgetall(keys.gmail(hmac));
-  const live: { deviceId: string; hint: string }[] = [];
+  const live: GmailTarget[] = [];
   for (const [deviceId, raw] of Object.entries(all)) {
     const entry = gmailEntry(raw);
     if (entry && entry.exp + GMAIL_GRACE_MS > now) {
-      live.push({ deviceId, hint: entry.hint });
+      live.push({ deviceId, hint: entry.hint, folders: foldersOf(entry) });
     } else {
       await kv.hdel(keys.gmail(hmac), deviceId);
     }
@@ -109,9 +136,27 @@ export async function gmailTargets(kv: Kv, hmac: string, now: number): Promise<{
   return live;
 }
 
-export async function addGmail(kv: Kv, deviceId: string, hmac: string, hint: string, exp: number, now: number): Promise<void> {
+/**
+ * What the address's one Gmail watch must cover so every device registered for it hears about
+ * what it asked for: every folder when any of them wants that, else the inbox.
+ */
+export function gmailWatch(targets: readonly GmailTarget[]): Folders {
+  return targets.some((t) => t.folders === 'all') ? 'all' : 'inbox';
+}
+
+/** Registers (or replaces) this device's entry for the address. */
+export async function addGmail(
+  kv: Kv,
+  deviceId: string,
+  hmac: string,
+  hint: string,
+  folders: Folders,
+  exp: number,
+  now: number,
+): Promise<void> {
   const key = keys.gmail(hmac);
-  await kv.hset(key, deviceId, JSON.stringify({ hint, exp } satisfies GmailEntry));
+  const entry: GmailEntry = folders === 'all' ? { hint, exp, f: 'all' } : { hint, exp };
+  await kv.hset(key, deviceId, JSON.stringify(entry));
   // The hash lives as long as its longest registration.
   let latest = exp;
   for (const raw of Object.values(await kv.hgetall(key))) {
@@ -123,13 +168,13 @@ export async function addGmail(kv: Kv, deviceId: string, hmac: string, hint: str
   await kv.pexpireat(keys.deviceKeys(deviceId), now + DEVICE_TTL_MS);
 }
 
-/** Removes one device from an address; returns how many devices are still registered for it. */
-export async function removeGmail(kv: Kv, deviceId: string, hmac: string, now: number): Promise<number> {
+/** Removes one device from an address; returns the devices still registered for it. */
+export async function removeGmail(kv: Kv, deviceId: string, hmac: string, now: number): Promise<GmailTarget[]> {
   const key = keys.gmail(hmac);
   await kv.hdel(key, deviceId);
   await kv.srem(keys.deviceKeys(deviceId), key);
-  const remaining = (await gmailTargets(kv, hmac, now)).length;
-  if (remaining === 0) await kv.del(key, keys.history(hmac));
+  const remaining = await gmailTargets(kv, hmac, now);
+  if (remaining.length === 0) await kv.del(key, keys.history(hmac));
   return remaining;
 }
 
@@ -153,11 +198,37 @@ export async function addGraph(
   await kv.pexpireat(keys.deviceKeys(registration.deviceId), now + DEVICE_TTL_MS);
 }
 
+/**
+ * Registers a Graph subscription. Another subscription this device registered for the same
+ * account (same hint) and the same folders is dropped: the new one replaces it, so a
+ * subscription the app made again never leaves the old one pushing.
+ */
+export async function replaceGraph(
+  kv: Kv,
+  subscriptionId: string,
+  registration: GraphRegistration,
+  exp: number,
+  now: number,
+): Promise<void> {
+  const own = keys.graph(subscriptionId);
+  const folders = foldersOf(registration);
+  for (const key of await kv.smembers(keys.deviceKeys(registration.deviceId))) {
+    if (!key.startsWith('gr:') || key === own) continue;
+    const other = await getGraph(kv, key.slice(3));
+    if (!other) {
+      await kv.srem(keys.deviceKeys(registration.deviceId), key);
+    } else if (other.deviceId === registration.deviceId && other.hint === registration.hint && foldersOf(other) === folders) {
+      await removeGraph(kv, registration.deviceId, key.slice(3));
+    }
+  }
+  await addGraph(kv, subscriptionId, registration, exp, now);
+}
+
 /** Removes a Graph registration, only if this device holds it. */
 export async function removeGraph(kv: Kv, deviceId: string, subscriptionId: string): Promise<void> {
   const key = keys.graph(subscriptionId);
   const existing = await getGraph(kv, subscriptionId);
-  if (existing?.deviceId === deviceId) await kv.del(key);
+  if (existing?.deviceId === deviceId) await kv.del(key, keys.graphWindow(subscriptionId), keys.graphTrailing(subscriptionId));
   await kv.srem(keys.deviceKeys(deviceId), key);
 }
 

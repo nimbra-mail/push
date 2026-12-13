@@ -17,6 +17,8 @@ export const MAX_EXPIRY_MS = 31 * 86_400_000;
 export type Env = 'sandbox' | 'production';
 export type GmailMode = 'background' | 'alert';
 export type Provider = 'gmail' | 'graph';
+/** Which folders a registration notifies about: the inbox (the default), or every folder. */
+export type Folders = 'inbox' | 'all';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -45,6 +47,12 @@ export function gmailMode(value: unknown): GmailMode | undefined {
 
 export function provider(value: unknown): Provider | undefined {
   return value === 'gmail' || value === 'graph' ? value : undefined;
+}
+
+/** `folders`, optional: absent is the inbox (apps from before it never send it). */
+export function folders(value: unknown): Folders | undefined {
+  if (value === undefined) return 'inbox';
+  return value === 'inbox' || value === 'all' ? value : undefined;
 }
 
 export function email(value: unknown): string | undefined {

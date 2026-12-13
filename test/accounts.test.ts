@@ -52,7 +52,7 @@ describe('POST /v1/accounts (Gmail)', () => {
     const deps = makeDeps();
     const device = await registerDevice(deps);
     deps.fetch.mockResolvedValueOnce(tokeninfoOk({ azp: undefined, aud: CONFIG.googleClientIds[1] }));
-    expect((await postAccounts(deviceRequest('POST', '/v1/accounts', device, gmailBody(deps)), deps)).status).toBe(204);
+    expect((await postAccounts(deviceRequest('POST', '/v1/accounts', device, gmailBody(deps)), deps)).status).toBe(200);
   });
 
   it.each([
@@ -167,7 +167,7 @@ describe('DELETE /v1/accounts', () => {
 
     const first = await deleteAccounts(deviceRequest('DELETE', '/v1/accounts', phone, { provider: 'gmail', email: ADDRESS }), deps);
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ remaining: 1 });
+    expect(await first.json()).toEqual({ remaining: 1, watch: 'inbox' });
 
     const second = await deleteAccounts(deviceRequest('DELETE', '/v1/accounts', ipad, { provider: 'gmail', email: ADDRESS.toUpperCase() }), deps);
     expect(await second.json()).toEqual({ remaining: 0 });

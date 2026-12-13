@@ -1,10 +1,11 @@
 import { opaqueId, sha256Hex, digestsEqual } from '../crypto.js';
 import type { Deps } from '../deps.js';
-import { graphMessagePush, renewPush, type Push } from '../apns.js';
+import { foldersPush, graphMessagePush, renewPush, type Push } from '../apns.js';
+import { claim, reopen } from '../coalesce.js';
 import { fanOut } from '../fanout.js';
 import { GRAPH_BODY_LIMIT, HttpError, empty, readJson } from '../http.js';
-import { log } from '../log.js';
-import { DEDUPE_TTL_MS, getGraph, keys, type GraphRegistration } from '../store.js';
+import { errorOutcome, log } from '../log.js';
+import { DEDUPE_TTL_MS, foldersOf, getGraph, graphSlot, keys, type GraphRegistration } from '../store.js';
 import * as v from '../validate.js';
 import { route } from './common.js';
 
@@ -65,7 +66,37 @@ function send(deps: Deps, deliveries: { subscriptionId: string; deviceId: string
   );
 }
 
-/** POST /v1/graph: change notifications for new inbox messages. */
+/**
+ * An all-folders subscription's trailing push: waits for the window to close, opens the next
+ * one, then wakes the device if the subscription is still registered for every folder.
+ */
+async function trailingFolders(deps: Deps, subscriptionId: string, delay: number): Promise<void> {
+  try {
+    await deps.sleep(delay);
+    await reopen(deps.kv, graphSlot(subscriptionId), deps.now());
+    const registration = await getGraph(deps.kv, subscriptionId);
+    if (!registration || foldersOf(registration) !== 'all') return;
+    if (!(await allowPush(deps, subscriptionId))) {
+      log({ event: 'graph', provider: 'graph', outcome: 'rate_limited' });
+      return;
+    }
+    log({ event: 'graph', provider: 'graph', outcome: 'trailing', count: 1 });
+    await fanOut(
+      deps,
+      'graph',
+      [{ deviceId: registration.deviceId, push: () => foldersPush(registration.hint) }],
+      () => deps.kv.del(keys.graph(subscriptionId)),
+    );
+  } catch (error) {
+    log({ event: 'graph', provider: 'graph', outcome: errorOutcome(error) });
+  }
+}
+
+/**
+ * POST /v1/graph: change notifications for new messages. An inbox subscription's message is an
+ * alert; an all-folders one's is a silent wake (it may be one the user sent or drafted, which
+ * the relay cannot tell), coalesced like Gmail's: at most one per window, and one trailing.
+ */
 export const postGraph = route('graph', async (request: Request, deps: Deps) => {
   const echo = validationEcho(request);
   if (echo) return echo;
@@ -78,6 +109,18 @@ export const postGraph = route('graph', async (request: Request, deps: Deps) => 
     // Graph may deliver the same notification more than once.
     const seen = keys.graphSeen(sha256Hex(`${found.subscriptionId}\n${messageId}`));
     if (!(await deps.kv.set(seen, '1', { pxat: deps.now() + DEDUPE_TTL_MS, nx: true }))) continue;
+    const everyFolder = foldersOf(found.registration) === 'all';
+    if (everyFolder) {
+      const turn = await claim(deps.kv, graphSlot(found.subscriptionId), deps.now());
+      if (turn === undefined) {
+        log({ event: 'graph', provider: 'graph', outcome: 'coalesced', count: 1 });
+        continue;
+      }
+      if (turn !== 'lead') {
+        deps.waitUntil(trailingFolders(deps, found.subscriptionId, turn));
+        continue;
+      }
+    }
     if (!(await allowPush(deps, found.subscriptionId))) {
       log({ event: 'graph', provider: 'graph', outcome: 'rate_limited' });
       continue;
@@ -85,7 +128,7 @@ export const postGraph = route('graph', async (request: Request, deps: Deps) => 
     deliveries.push({
       subscriptionId: found.subscriptionId,
       deviceId: found.registration.deviceId,
-      push: graphMessagePush(found.registration.hint, messageId),
+      push: everyFolder ? foldersPush(found.registration.hint) : graphMessagePush(found.registration.hint, messageId),
     });
   }
   send(deps, deliveries);
