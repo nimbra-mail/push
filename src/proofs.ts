@@ -1,4 +1,4 @@
-import { isObject } from './validate.js';
+import { isObject, type Folders } from './validate.js';
 
 /**
  * Ownership proofs at registration. The access token is used for one request and then dropped:
@@ -44,12 +44,26 @@ export async function proveGmail(
   return client && verified && sameAddress ? 'ok' : 'denied';
 }
 
-/** Microsoft Graph: the token can read this subscription, and it notifies this server. */
+// Every message in the signed-in user's mailbox: `me/messages` or `users/{id}/messages`, with
+// an optional query (a `$filter`). A folder's messages (`…/mailFolders(…)/messages`) is not.
+const MAILBOX_WIDE = /^\/?(?:me|users\/[^/?]+)\/messages(?:\?.*)?$/i;
+
+/** Whether a subscription's `resource` covers every folder of the mailbox. */
+export function coversEveryFolder(resource: unknown): boolean {
+  return typeof resource === 'string' && resource.length <= 2048 && MAILBOX_WIDE.test(resource);
+}
+
+/**
+ * Microsoft Graph: the token can read this subscription, and it notifies this server. An
+ * all-folders registration must also subscribe to the whole mailbox, so what is stored matches
+ * what Graph sends; an inbox registration is checked as before.
+ */
 export async function proveGraph(
   fetchFn: typeof fetch,
   accessToken: string,
   subscriptionId: string,
   notificationUrl: string,
+  folders: Folders = 'inbox',
 ): Promise<Proof> {
   let response: Response;
   try {
@@ -71,5 +85,6 @@ export async function proveGraph(
   }
   if (!isObject(body)) return 'denied';
   const sameId = typeof body.id === 'string' && body.id.toLowerCase() === subscriptionId.toLowerCase();
-  return sameId && body.notificationUrl === notificationUrl ? 'ok' : 'denied';
+  if (!sameId || body.notificationUrl !== notificationUrl) return 'denied';
+  return folders === 'all' && !coversEveryFolder(body.resource) ? 'denied' : 'ok';
 }

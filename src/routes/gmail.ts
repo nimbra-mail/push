@@ -2,16 +2,11 @@ import { jwtVerify } from 'jose';
 import { addressKey, opaqueId } from '../crypto.js';
 import type { Deps } from '../deps.js';
 import { gmailPush } from '../apns.js';
+import { claim, reopen } from '../coalesce.js';
 import { fanOut } from '../fanout.js';
 import { HttpError, bearer, empty, readJson } from '../http.js';
 import { errorOutcome, log } from '../log.js';
-import {
-  GMAIL_TRAILING_SLACK_MS,
-  GMAIL_WINDOW_MS,
-  HISTORY_TTL_MS,
-  gmailTargets,
-  keys,
-} from '../store.js';
+import { HISTORY_TTL_MS, gmailSlot, gmailTargets, keys, type GmailTarget } from '../store.js';
 import * as v from '../validate.js';
 import { route } from './common.js';
 
@@ -94,15 +89,12 @@ export const postGmail = route('gmail', async (request: Request, deps: Deps) => 
   return empty(204);
 });
 
-type Target = { deviceId: string; hint: string };
+type Target = GmailTarget;
 
 /**
  * Gmail Pub/Sub sends several notifications for one mailbox change, and iOS budgets silent
- * pushes, so each device gets at most one push per window. The first notification opens the
- * window and pushes now (leading); the first one inside an open window claims a single
- * trailing push at the window's end, so mail that arrived meanwhile is never missed; the
- * rest are dropped. Returns the targets to push now, those this request owns the trailing
- * push for, and how long to wait before it.
+ * pushes, so each device gets at most one push per window (`coalesce.ts`). Returns the targets
+ * to push now, those this request owns the trailing push for, and how long to wait before it.
  */
 async function coalesce(
   deps: Deps,
@@ -110,24 +102,17 @@ async function coalesce(
   targets: Target[],
   now: number,
 ): Promise<{ leading: Target[]; trailing: Target[]; delay: number }> {
-  const windowEnd = now + GMAIL_WINDOW_MS;
   const leading: Target[] = [];
   const trailing: Target[] = [];
   let delay = 0;
   await Promise.all(
     targets.map(async (target) => {
-      const window = keys.gmailWindow(hmac, target.deviceId);
-      if (await deps.kv.set(window, String(windowEnd), { pxat: windowEnd, nx: true })) {
+      const turn = await claim(deps.kv, gmailSlot(hmac, target.deviceId), now);
+      if (turn === 'lead') {
         leading.push(target);
-        return;
-      }
-      const claim = keys.gmailTrailing(hmac, target.deviceId);
-      if (await deps.kv.set(claim, '1', { pxat: windowEnd + GMAIL_TRAILING_SLACK_MS, nx: true })) {
+      } else if (turn !== undefined) {
         trailing.push(target);
-        // The window's value is its end; gone means it just closed.
-        const end = Number(await deps.kv.get(window));
-        const left = Number.isFinite(end) ? end - now : 0;
-        delay = Math.max(delay, Math.min(GMAIL_WINDOW_MS, left));
+        delay = Math.max(delay, turn);
       }
     }),
   );
@@ -143,11 +128,7 @@ async function trailingPush(deps: Deps, hmac: string, targets: Target[], delay: 
   try {
     await deps.sleep(delay);
     const now = deps.now();
-    const windowEnd = now + GMAIL_WINDOW_MS;
-    for (const { deviceId } of targets) {
-      await deps.kv.set(keys.gmailWindow(hmac, deviceId), String(windowEnd), { pxat: windowEnd });
-      await deps.kv.del(keys.gmailTrailing(hmac, deviceId));
-    }
+    for (const { deviceId } of targets) await reopen(deps.kv, gmailSlot(hmac, deviceId), now);
     const ids = new Set(targets.map((t) => t.deviceId));
     const live = (await gmailTargets(deps.kv, hmac, now)).filter((t) => ids.has(t.deviceId));
     const historyId = await deps.kv.get(keys.history(hmac));

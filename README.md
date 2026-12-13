@@ -35,8 +35,9 @@
 
 ## How it works
 
-1. **The iPhone asks the provider to watch its Inbox**, with its own sign-in: a Gmail watch on a
-   Google Cloud Pub/Sub topic, or a Microsoft Graph subscription to new messages.
+1. **The iPhone asks the provider to watch its Inbox** (or, when the user wants to hear about
+   every folder, the whole mailbox), with its own sign-in: a Gmail watch on a Google Cloud
+   Pub/Sub topic, or a Microsoft Graph subscription to new messages.
 2. **The provider tells the relay** that a mailbox changed. Gmail sends an address and a history
    id; Graph sends a subscription id and a message id. No subject, no sender, no body.
 3. **The relay wakes the right iPhone** through APNs, with an opaque hint for the account.
@@ -65,8 +66,9 @@ The relay knows that *some* account changed, and which device to wake. Nothing m
   address; the server refuses a hint containing `@`.
 - **What is stored**, all in Redis and all with a TTL: the address HMAC, Graph subscription
   ids, device ids, APNs tokens, the SHA-256 of each device secret and of each Graph
-  clientState, the last Gmail history id per address, Gmail burst windows (seconds), and
-  rate limit counters.
+  clientState, whether a registration is for every folder (`"f":"all"`, absent for the
+  inbox), the last Gmail history id per address, burst windows (seconds), and rate limit
+  counters. No folder or label name is ever sent or kept.
 - **Logs** go through one helper with a fixed set of fields (`event`, `route`, `outcome`,
   `provider`, `count`, `apnsReason`, `ms`). Addresses, HMACs, tokens, device tokens, ids,
   clientStates, bodies and upstream error messages never reach a log line.
@@ -84,10 +86,10 @@ every later call must present the same secret.
 | --- | --- | --- |
 | `POST /v1/devices` | `{ apnsToken, env: "sandbox" \| "production", gmailMode: "background" \| "alert" }`: creates or updates the device (TTL 60 days, refreshed on every call) | 204; 400, 401, 413, 429 |
 | `DELETE /v1/devices` | Forgets the device and every registration it holds | 204; 401, 404, 429 |
-| `POST /v1/accounts` | Gmail: `{ provider: "gmail", email, accessToken, hint, expiresAt }`, proved with tokeninfo (`azp` or `aud` in `GOOGLE_CLIENT_IDS`, same verified address). Graph: `{ provider: "graph", subscriptionId, clientState, accessToken, hint, expiresAt }`, proved by reading the subscription (its `notificationUrl` must be `PUBLIC_BASE_URL/v1/graph`) | 204; 400, 401, 403 (proof failed), 404 (unknown device), 429, 502 (Google or Microsoft unreachable) |
-| `DELETE /v1/accounts` | `{ provider: "gmail", email }` or `{ provider: "graph", subscriptionId }` | 200 `{ "remaining": n }`: devices still registered for the Gmail address (Graph: 0) |
+| `POST /v1/accounts` | Gmail: `{ provider: "gmail", email, accessToken, hint, expiresAt, folders? }`, proved with tokeninfo (`azp` or `aud` in `GOOGLE_CLIENT_IDS`, same verified address). Graph: `{ provider: "graph", subscriptionId, clientState, accessToken, hint, expiresAt, folders? }`, proved by reading the subscription (its `notificationUrl` must be `PUBLIC_BASE_URL/v1/graph`; with `folders: "all"` its `resource` must be the whole mailbox, `me/messages` or `users/{id}/messages`, a query allowed). `folders` is `"inbox"` (the default when absent) or `"all"`. A Graph registration replaces the device's earlier one for the same `hint` and `folders` | Gmail 200 `{ "watch": "inbox" \| "all" }`, Graph 204; 400, 401, 403 (proof failed), 404 (unknown device), 429, 502 (Google or Microsoft unreachable) |
+| `DELETE /v1/accounts` | `{ provider: "gmail", email }` or `{ provider: "graph", subscriptionId }` | 200 `{ "remaining": n, "watch"? }`: devices still registered for the Gmail address, and what its watch must cover for them when any are left (Graph: `{ "remaining": 0 }`) |
 | `POST /v1/gmail` | Pub/Sub push, OIDC-authenticated. Drops a history id not newer than the last one seen | 204 always once authenticated (also for unknown addresses); 401 |
-| `POST /v1/graph` | `?validationToken=` echo (`text/plain`), or change notifications: clientState checked in constant time, dedupe on subscription and message for 10 minutes | 200 (echo), 202 |
+| `POST /v1/graph` | `?validationToken=` echo (`text/plain`), or change notifications: clientState checked in constant time, dedupe on subscription and message for 10 minutes. An inbox subscription's message is an alert; an all-folders one's is a silent wake, coalesced | 200 (echo), 202 |
 | `POST /v1/graph/lifecycle` | Same echo; `reauthorizationRequired`, `subscriptionRemoved` and `missed` send the device a renew push | 200 (echo), 202 |
 
 ### APNs payloads (topic `com.riangle.nimbra`)
@@ -97,6 +99,7 @@ every later call must present the same secret.
 | Push | Type, priority | Payload |
 | --- | --- | --- |
 | Graph new message | alert, 10 | `{"aps":{"alert":{"title":"Nimbra","body":"New message"},"mutable-content":1,"sound":"default"},"n":{"v":1,"p":"m","a":"<hint>","m":"<message id>"}}` |
+| Graph, all folders | background, 5 | `{"aps":{"content-available":1},"n":{"v":1,"p":"f","a":"<hint>"}}` |
 | Gmail change, `background` mode | background, 5 | `{"aps":{"content-available":1},"n":{"v":1,"p":"g","a":"<hint>","h":"<historyId>"}}` |
 | Gmail change, `alert` mode | alert, 10 | the Graph alert with `"p":"g","h":"<historyId>"` and no `m` |
 | Renew request | background, 5 | `{"aps":{"content-available":1},"n":{"v":1,"p":"r","a":"<hint>"}}` |
@@ -104,19 +107,43 @@ every later call must present the same secret.
 When APNs answers 410, or 400 `BadDeviceToken`, the device and all its registrations are
 deleted.
 
+### Every folder
+
+By default a registration is for the Inbox. With `folders: "all"` the user hears about new mail
+in their own folders and labels too, as the Mac app's "Notify about: All folders" does:
+
+- **Gmail** keeps one watch per address, shared by every device registered for it. The reply's
+  `watch` says what that watch must cover: `"all"` when any device registered for the address
+  asked for every folder, else `"inbox"`. The app makes the watch accordingly: `labelIds:
+  ["INBOX"]`, `include` for the inbox; `labelIds: ["SENT", "DRAFT", "SPAM", "TRASH"]`,
+  `exclude` for every folder. Pushes are the same Gmail pushes; the app's change check
+  (`checkForChanges`, with `notifyAllFolders`) finds what is new and unread outside the inbox
+  (`newUnreadElsewhere`) and leaves out Sent, Drafts, Spam, Trash and Archive.
+- **Microsoft** gets a second subscription, to the whole mailbox (`me/messages`), registered with
+  `folders: "all"`, beside the inbox one. Graph's notification names no folder, and the relay
+  reads no mail, so it cannot tell a message filed in a folder from one sent or drafted: each
+  becomes a silent wake (`"p":"f"`), coalesced as Gmail's are, and the app checks for changes
+  and notifies itself. The inbox subscription keeps its alert per message.
+- **Changing it** is registering again: Gmail replaces the device's entry (and the app makes the
+  watch the reply asks for); a Graph registration replaces the device's earlier one for the same
+  account (`hint`) and `folders`. Going back to the inbox, the app unregisters the all-folders
+  subscription (`DELETE /v1/accounts`) and deletes it at Graph.
+
 ### Limits
 
 - Registration (`/v1/devices`, `/v1/accounts`): 10 a minute per IP, and `POST`s 30 a day
   per device. Over the limit: 429.
 - Pushes: 120 an hour per registration (a Gmail address or a Graph subscription); the rest
   are dropped quietly.
-- Gmail bursts: Pub/Sub often sends several notifications for one mailbox change, and iOS
-  budgets silent pushes, so each device gets at most one Gmail push per 8 second window. The
+- Gmail bursts (and all-folders Graph wakes, per subscription): Pub/Sub often sends several
+  notifications for one mailbox change, and iOS budgets silent pushes, so each device gets at
+  most one Gmail push per 8 second window. The
   first notification pushes at once and opens the window; the first one inside an open
   window schedules one trailing push for when it closes (with the newest historyId), so
   mail that arrived meanwhile is never missed; the rest are dropped. The trailing push
   opens the next window and counts against the hourly limit. Pub/Sub still gets its 204 at
-  once. Graph is not coalesced: each of its notifications is a new message.
+  once. An inbox Graph subscription is not coalesced: each of its notifications is a new
+  message.
 
 ## Environment
 
@@ -164,6 +191,7 @@ vercel dev
 | `src/routes/` | The handlers, taking a `Request` and their dependencies (`Deps`) |
 | `src/store.ts` | The Redis layout and every read and write, behind the small `Kv` interface |
 | `src/apns.ts` | Payloads, the provider token, the HTTP/2 sender |
+| `src/coalesce.ts` | Burst windows for silent pushes (Gmail, all-folders Graph) |
 | `src/proofs.ts` | Ownership proofs (tokeninfo, Graph subscription) |
 | `src/log.ts` | The only logger |
 | `test/` | Vitest |

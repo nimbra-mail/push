@@ -36,7 +36,8 @@ export async function registerGmail(
   device: TestDevice,
   hint = 'acct-1',
   email = ADDRESS,
-): Promise<void> {
+  folders?: 'inbox' | 'all',
+): Promise<{ watch: string }> {
   deps.fetch.mockResolvedValueOnce(tokeninfoOk({ email: email.toLowerCase() }));
   const res = await postAccounts(
     deviceRequest('POST', '/v1/accounts', device, {
@@ -45,10 +46,12 @@ export async function registerGmail(
       accessToken: GMAIL_TOKEN,
       hint,
       expiresAt: deps.clock.now + 7 * DAY,
+      ...(folders ? { folders } : {}),
     }),
     deps,
   );
-  expect(res.status).toBe(204);
+  expect(res.status).toBe(200);
+  return (await res.json()) as { watch: string };
 }
 
 export interface GraphSub {
@@ -56,12 +59,21 @@ export interface GraphSub {
   clientState: string;
 }
 
-export async function registerGraph(deps: TestDeps, device: TestDevice, hint = 'acct-2'): Promise<GraphSub> {
-  const sub = { subscriptionId: randomUUID(), clientState: randomBytes(32).toString('base64url') };
+export const INBOX_RESOURCE = "me/mailFolders('inbox')/messages";
+export const MAILBOX_RESOURCE = 'me/messages';
+
+export async function registerGraph(
+  deps: TestDeps,
+  device: TestDevice,
+  hint = 'acct-2',
+  folders?: 'inbox' | 'all',
+  subscriptionId: string = randomUUID(),
+): Promise<GraphSub> {
+  const sub = { subscriptionId, clientState: randomBytes(32).toString('base64url') };
   deps.fetch.mockResolvedValueOnce(
     jsonResponse(200, {
       id: sub.subscriptionId,
-      resource: "me/mailFolders('inbox')/messages",
+      resource: folders === 'all' ? MAILBOX_RESOURCE : INBOX_RESOURCE,
       changeType: 'created',
       notificationUrl: `${CONFIG.publicBaseUrl}/v1/graph`,
       expirationDateTime: '2026-12-05T12:00:00Z',
@@ -75,6 +87,7 @@ export async function registerGraph(deps: TestDeps, device: TestDevice, hint = '
       accessToken: GRAPH_TOKEN,
       hint,
       expiresAt: deps.clock.now + 3 * DAY,
+      ...(folders ? { folders } : {}),
     }),
     deps,
   );

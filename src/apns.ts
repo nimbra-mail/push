@@ -44,6 +44,19 @@ export function gmailPush(mode: 'background' | 'alert', hint: string, historyId:
   };
 }
 
+/**
+ * New mail somewhere in a mailbox watched in every folder (Graph): a silent wake, since the
+ * relay cannot tell a message filed in a folder from one sent or drafted. The app checks for
+ * changes and notifies about what is new and unread itself.
+ */
+export function foldersPush(hint: string): Push {
+  return {
+    pushType: 'background',
+    priority: 5,
+    payload: JSON.stringify({ aps: { 'content-available': 1 }, n: { v: V, p: 'f', a: hint } }),
+  };
+}
+
 /** Asks the app to renew a Graph subscription (lifecycle notifications). */
 export function renewPush(hint: string): Push {
   return {

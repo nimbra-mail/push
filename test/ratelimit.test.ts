@@ -32,7 +32,7 @@ describe('rate limits', () => {
         deviceRequest('POST', '/v1/accounts', device, { provider: 'gmail', email: ADDRESS, accessToken: GMAIL_TOKEN, hint: 'a', expiresAt: deps.clock.now + DAY }),
         deps,
       );
-      expect(res.status).toBe(204);
+      expect(res.status).toBe(200);
     }
     const over = await postAccounts(
       deviceRequest('POST', '/v1/accounts', device, { provider: 'gmail', email: ADDRESS, accessToken: GMAIL_TOKEN, hint: 'a', expiresAt: deps.clock.now + DAY }),
