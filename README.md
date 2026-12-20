@@ -18,7 +18,7 @@
     <img src="https://img.shields.io/badge/runtime-Vercel%20Functions-black?style=flat&logo=vercel" alt="Vercel Functions" />
     <img src="https://img.shields.io/badge/store-Upstash%20Redis-00e9a3?style=flat&logo=redis&logoColor=white" alt="Upstash Redis" />
     <img src="https://img.shields.io/badge/push-Gmail%20%C2%B7%20Outlook%20%E2%86%92%20APNs-555?style=flat" alt="Gmail and Outlook to APNs" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3da639?style=flat" alt="MIT license" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-3da639?style=flat" alt="AGPL-3.0 license" /></a>
     <a href="https://nimbra.me/discord"><img src="https://img.shields.io/badge/chat-Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
   </p>
 
@@ -253,4 +253,6 @@ Questions or ideas? Talk to us on [Discord](https://nimbra.me/discord).
 
 ## License
 
-[MIT](LICENSE)
+Nimbra push is free software, licensed under the GNU Affero General Public License v3.0 or later ([LICENSE](LICENSE)). Versions released before this change were MIT ([LICENSE-MIT-PRIOR](LICENSE-MIT-PRIOR)).
+
+The AGPL asks that anyone who runs a modified version as a network service offers its source to the people who use it. The relay has no user-facing interface: the source of the relay running at `push.nimbra.me` is this repository. If you run a modified relay, offer its source to the people who use it, under the same license.
