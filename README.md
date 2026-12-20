@@ -253,6 +253,6 @@ Questions or ideas? Talk to us on [Discord](https://nimbra.me/discord).
 
 ## License
 
-Nimbra push is free software, licensed under the GNU Affero General Public License v3.0 or later ([LICENSE](LICENSE)). Versions released before this change were MIT ([LICENSE-MIT-PRIOR](LICENSE-MIT-PRIOR)).
+Nimbra push is free software, licensed under the GNU Affero General Public License v3.0 or later ([LICENSE](LICENSE)). Versions released before this change were MIT ([docs/license-history/MIT-LICENSE.txt](docs/license-history/MIT-LICENSE.txt)).
 
 The AGPL asks that anyone who runs a modified version as a network service offers its source to the people who use it. The relay has no user-facing interface: the source of the relay running at `push.nimbra.me` is this repository. If you run a modified relay, offer its source to the people who use it, under the same license.

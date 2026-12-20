@@ -8,7 +8,7 @@ Changes to Nimbra's push relay (push.nimbra.me). The format follows [Keep a Chan
 - **Notifications for every folder.** `POST /v1/accounts` takes an optional `folders`: `"inbox"` (the default, so older apps are unchanged) or `"all"`, kept as one flag on the registration. Gmail answers 200 `{ "watch": "inbox" | "all" }`, what the address's one shared watch must cover so every device registered for it hears what it asked for (`DELETE` says the same for the devices left). A Graph registration for every folder must be a subscription to the whole mailbox (`me/messages`), and each of its notifications becomes a silent wake (`"p":"f"`, no message id), coalesced like Gmail's, since the relay cannot tell mail filed in a folder from mail sent or drafted; the app checks for changes and notifies itself. Inbox subscriptions keep their alert per message.
 
 ### Changed
-- **The relay is now AGPL-3.0-or-later.** Anyone who runs a modified relay as a service must offer its source to the people who use it. Earlier versions stay MIT (`LICENSE-MIT-PRIOR`).
+- **The relay is now AGPL-3.0-or-later.** Anyone who runs a modified relay as a service must offer its source to the people who use it. Earlier versions stay MIT (`docs/license-history/MIT-LICENSE.txt`).
 - Registering a Graph subscription replaces the device's earlier one for the same account (`hint`) and folders, so a subscription made again never leaves the old one pushing.
 - Burst coalescing lives in `src/coalesce.ts`, shared by Gmail and all-folders Graph; Gmail's behaviour is unchanged.
 - Every response sends `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and `X-Frame-Options: DENY`. The relay serves no pages, so nothing changes for the app; security scanners stop flagging their absence.
