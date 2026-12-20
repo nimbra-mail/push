@@ -30,4 +30,8 @@ Commits and pull request titles follow [Conventional Commits](https://www.conven
 (`feat: …`, `fix: …`), with a lowercase description and no trailing period. Every change adds a line under
 `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 
+## Licensing of contributions
+
+By submitting a contribution, you agree that it is licensed under the same terms as the project: the GNU Affero General Public License v3.0 or later. You keep your copyright. There is no contributor license agreement to sign.
+
 Questions or ideas? Talk to us on [Discord](https://nimbra.me/discord).
