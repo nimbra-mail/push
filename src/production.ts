@@ -2,6 +2,7 @@ import { waitUntil } from '@vercel/functions';
 import { createRemoteJWKSet } from 'jose';
 import { Http2ApnsSender, ProviderToken } from './apns.js';
 import { loadConfig } from './config.js';
+import { GoogleAccessToken, HttpFcmSender } from './fcm.js';
 import type { Deps } from './deps.js';
 import { empty } from './http.js';
 import { UpstashKv } from './kv-upstash.js';
@@ -17,6 +18,7 @@ let deps: Deps | undefined;
 function productionDeps(): Deps {
   if (deps) return deps;
   const config = loadConfig();
+  const plainFetch: typeof fetch = (input, init) => fetch(input, init);
   deps = {
     config,
     kv: new UpstashKv(config.upstashUrl, config.upstashToken),
@@ -25,7 +27,16 @@ function productionDeps(): Deps {
       config.apnsTopic,
       new ProviderToken(config.apnsKeyId, config.apnsTeamId, config.apnsPrivateKey),
     ),
-    fetch: (input, init) => fetch(input, init),
+    ...(config.fcm
+      ? {
+          fcm: new HttpFcmSender(
+            config.fcm.projectId,
+            new GoogleAccessToken(config.fcm.clientEmail, config.fcm.privateKey, plainFetch),
+            plainFetch,
+          ),
+        }
+      : {}),
+    fetch: plainFetch,
     jwks: createRemoteJWKSet(GOOGLE_JWKS),
     waitUntil: (promise) => {
       waitUntil(promise);

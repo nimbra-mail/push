@@ -9,15 +9,15 @@
   <p><strong>New mail the moment it arrives. Never the mail itself.</strong></p>
 
   <p>
-    The push relay behind <a href="https://github.com/nimbra-mail/ios">Nimbra for iOS</a>, at <code>push.nimbra.me</code>.<br />
-    It turns Gmail and Outlook's "something changed" signals into Apple push notifications, and the iPhone fetches the mail itself.
+    The push relay behind <a href="https://github.com/nimbra-mail/ios">Nimbra for iOS</a> and <a href="https://github.com/nimbra-mail/android">Android</a>, at <code>push.nimbra.me</code>.<br />
+    It turns Gmail and Outlook's "something changed" signals into Apple and Firebase pushes, and the phone fetches the mail itself.
   </p>
 
   <p>
     <img src="https://img.shields.io/badge/TypeScript-5-3178c6?style=flat&logo=typescript&logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/runtime-Vercel%20Functions-black?style=flat&logo=vercel" alt="Vercel Functions" />
     <img src="https://img.shields.io/badge/store-Upstash%20Redis-00e9a3?style=flat&logo=redis&logoColor=white" alt="Upstash Redis" />
-    <img src="https://img.shields.io/badge/push-Gmail%20%C2%B7%20Outlook%20%E2%86%92%20APNs-555?style=flat" alt="Gmail and Outlook to APNs" />
+    <img src="https://img.shields.io/badge/push-Gmail%20%C2%B7%20Outlook%20%E2%86%92%20APNs%20%C2%B7%20FCM-555?style=flat" alt="Gmail and Outlook to APNs and FCM" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-3da639?style=flat" alt="AGPL-3.0 license" /></a>
     <a href="https://nimbra.me/discord"><img src="https://img.shields.io/badge/chat-Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
   </p>
@@ -40,14 +40,15 @@
    Pub/Sub topic, or a Microsoft Graph subscription to new messages.
 2. **The provider tells the relay** that a mailbox changed. Gmail sends an address and a history
    id; Graph sends a subscription id and a message id. No subject, no sender, no body.
-3. **The relay wakes the right iPhone** through APNs, with an opaque hint for the account.
-4. **The iPhone fetches what's new itself**, straight from Gmail or Outlook, and shows the sender
+3. **The relay wakes the right phone**, through APNs for an iPhone or Firebase Cloud Messaging
+   (FCM) for an Android phone, with an opaque hint for the account.
+4. **The phone fetches what's new itself**, straight from Gmail or Outlook, and shows the sender
    and subject.
 
 IMAP accounts have no push to listen to; the app checks them in the background.
 
 It runs as TypeScript on Vercel Functions (Node.js runtime, no framework), with Upstash Redis for
-state and HTTP/2 straight to APNs. The mail engine's client for it lives in
+state, HTTP/2 straight to APNs, and FCM's HTTP v1 API for Android. The mail engine's client for it lives in
 [core](https://github.com/nimbra-mail/core).
 
 ## Privacy
@@ -65,12 +66,12 @@ The relay knows that *some* account changed, and which device to wake. Nothing m
   its lowercase form. Push payloads carry an opaque per-account hint from the app, never an
   address; the server refuses a hint containing `@`.
 - **What is stored**, all in Redis and all with a TTL: the address HMAC, Graph subscription
-  ids, device ids, APNs tokens, the SHA-256 of each device secret and of each Graph
+  ids, device ids, APNs and FCM tokens (with which of the two a device uses), the SHA-256 of each device secret and of each Graph
   clientState, whether a registration is for every folder (`"f":"all"`, absent for the
   inbox), the last Gmail history id per address, burst windows (seconds), and rate limit
   counters. No folder or label name is ever sent or kept.
 - **Logs** go through one helper with a fixed set of fields (`event`, `route`, `outcome`,
-  `provider`, `count`, `apnsReason`, `ms`). Addresses, HMACs, tokens, device tokens, ids,
+  `provider`, `count`, `apnsReason`, `fcmError`, `ms`). Addresses, HMACs, tokens, device tokens, ids,
   clientStates, bodies and upstream error messages never reach a log line.
 
 ## API (v1)
@@ -84,7 +85,7 @@ every later call must present the same secret.
 
 | Endpoint | What | Replies |
 | --- | --- | --- |
-| `POST /v1/devices` | `{ apnsToken, env: "sandbox" \| "production", gmailMode: "background" \| "alert" }`: creates or updates the device (TTL 60 days, refreshed on every call) | 204; 400, 401, 413, 429 |
+| `POST /v1/devices` | iOS: `{ apnsToken, env: "sandbox" \| "production", gmailMode: "background" \| "alert" }` (`platform: "apns"` may be added). Android: `{ platform: "fcm", fcmToken }` (32 to 4096 of `A-Z a-z 0-9 _ : -`). Creates or updates the device (TTL 60 days, refreshed on every call); a device may change platform | 204; 400, 401, 413, 429, 501 (FCM not configured on this relay) |
 | `DELETE /v1/devices` | Forgets the device and every registration it holds | 204; 401, 404, 429 |
 | `POST /v1/accounts` | Gmail: `{ provider: "gmail", email, accessToken, hint, expiresAt, folders? }`, proved with tokeninfo (`azp` or `aud` in `GOOGLE_CLIENT_IDS`, same verified address). Graph: `{ provider: "graph", subscriptionId, clientState, accessToken, hint, expiresAt, folders? }`, proved by reading the subscription (its `notificationUrl` must be `PUBLIC_BASE_URL/v1/graph`; with `folders: "all"` its `resource` must be the whole mailbox, `me/messages` or `users/{id}/messages`, a query allowed). `folders` is `"inbox"` (the default when absent) or `"all"`. A Graph registration replaces the device's earlier one for the same `hint` and `folders` | Gmail 200 `{ "watch": "inbox" \| "all" }`, Graph 204; 400, 401, 403 (proof failed), 404 (unknown device), 429, 502 (Google or Microsoft unreachable) |
 | `DELETE /v1/accounts` | `{ provider: "gmail", email }` or `{ provider: "graph", subscriptionId }` | 200 `{ "remaining": n, "watch"? }`: devices still registered for the Gmail address, and what its watch must cover for them when any are left (Graph: `{ "remaining": 0 }`) |
@@ -106,6 +107,25 @@ every later call must present the same secret.
 
 When APNs answers 410, or 400 `BadDeviceToken`, the device and all its registrations are
 deleted.
+
+### FCM messages (Android)
+
+Every push to an Android device is a **data-only** message: no `notification` block, so nothing
+of it is shown by Google or the system. The app wakes, fetches what is new itself and posts its
+own notification, honouring its per-account switches. `data` is exactly the APNs payload's `n`
+object, each value a string (FCM's data is string to string); nothing of `aps` goes.
+
+| Push | `android.priority` | `data` |
+| --- | --- | --- |
+| Graph new message | `HIGH` | `{"v":"1","p":"m","a":"<hint>","m":"<message id>"}` |
+| Graph, all folders | `HIGH` | `{"v":"1","p":"f","a":"<hint>"}` |
+| Gmail change | `HIGH` | `{"v":"1","p":"g","a":"<hint>","h":"<historyId>"}` |
+| Renew request | `NORMAL` | `{"v":"1","p":"r","a":"<hint>"}` |
+
+Messages live for an hour (`ttl` `3600s`). An Android device's `gmailMode` is always
+`background`: the app decides what to show. When FCM answers 404 `UNREGISTERED`, 400
+`INVALID_ARGUMENT` or 403 `SENDER_ID_MISMATCH`, the device and all its registrations are
+deleted, as for APNs' 410. Coalescing and limits are the same for both platforms.
 
 ### Every folder
 
@@ -159,6 +179,13 @@ in their own folders and labels too, as the Mac app's "Notify about: All folders
 | `PUBSUB_AUDIENCE` | The OIDC audience set on the Pub/Sub push subscription: `PUBLIC_BASE_URL/v1/gmail` |
 | `PUBSUB_SERVICE_ACCOUNT` | The invoker service account's email |
 | `PUBLIC_BASE_URL` | The public origin, `https://push.nimbra.me`, no trailing slash |
+| `FCM_PROJECT_ID` | Optional, for Android: the Firebase project's id |
+| `FCM_CLIENT_EMAIL` | The sending service account's email (`…@<project>.iam.gserviceaccount.com`) |
+| `FCM_PRIVATE_KEY` | That service account key's `private_key` PEM (escaped `\n` newlines are fine). Never commit it |
+
+The three `FCM_*` variables go together: all set turns Android push on, none leaves it off (Android
+devices then get 501), and only some stops the relay with a config error. `GOOGLE_CLIENT_IDS`
+must also list the Android app's Google client id, so its Gmail sign-ins can register.
 
 `.env.example` lists them with placeholders.
 
@@ -191,6 +218,7 @@ vercel dev
 | `src/routes/` | The handlers, taking a `Request` and their dependencies (`Deps`) |
 | `src/store.ts` | The Redis layout and every read and write, behind the small `Kv` interface |
 | `src/apns.ts` | Payloads, the provider token, the HTTP/2 sender |
+| `src/fcm.ts` | FCM's data messages, the service account's access token, the HTTP v1 sender |
 | `src/coalesce.ts` | Burst windows for silent pushes (Gmail, all-folders Graph) |
 | `src/proofs.ts` | Ownership proofs (tokeninfo, Graph subscription) |
 | `src/log.ts` | The only logger |
@@ -201,7 +229,7 @@ vercel dev
 1. A Vercel project from this repo (framework preset: Other), domain `push.nimbra.me`.
 2. The Upstash Redis integration on the project (sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`).
 3. The other variables above, for Production (and Preview if previews should work).
-   Mark `APNS_PRIVATE_KEY` and `ADDRESS_HMAC_KEY` sensitive.
+   Mark `APNS_PRIVATE_KEY`, `FCM_PRIVATE_KEY` and `ADDRESS_HMAC_KEY` sensitive.
 4. Pushes to `main` deploy to production.
 
 ## Google Cloud Pub/Sub setup
@@ -243,6 +271,27 @@ gcloud pubsub subscriptions create gmail-push-relay --project $PROJECT \
 Then set `PUBSUB_AUDIENCE=https://push.nimbra.me/v1/gmail` and
 `PUBSUB_SERVICE_ACCOUNT=$INVOKER`. The app watches the mailbox with
 `topicName: projects/<project id>/topics/gmail-push`.
+
+## Firebase (Android) setup
+
+FCM sends with a service account that may only send messages. Use the Firebase project the
+Android app's `google-services.json` comes from (it can be the Pub/Sub project).
+
+```bash
+PROJECT=<firebase project id>
+SENDER=nimbra-push-fcm@$PROJECT.iam.gserviceaccount.com
+
+gcloud services enable fcm.googleapis.com --project $PROJECT
+gcloud iam service-accounts create nimbra-push-fcm --project $PROJECT \
+  --display-name "Nimbra push FCM sender"
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member serviceAccount:$SENDER --role roles/firebasecloudmessaging.admin
+# One key, straight into Vercel; never keep it on disk or in the repo.
+gcloud iam service-accounts keys create /dev/stdout --iam-account $SENDER \
+  | jq -r .private_key | vercel env add FCM_PRIVATE_KEY production --sensitive
+```
+
+Then set `FCM_PROJECT_ID=$PROJECT` and `FCM_CLIENT_EMAIL=$SENDER`, and redeploy.
 
 ## Contributing
 

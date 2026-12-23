@@ -6,6 +6,7 @@ import type { Env, Folders, GmailMode } from './validate.js';
 /**
  * Redis layout (every key expires):
  *   dev:{deviceId}  device JSON {secretHash, apnsToken, env, gmailMode}       60 d, refreshed
+ *                   or, for Android, {secretHash, platform: "fcm", fcmToken, gmailMode}
  *   dk:{deviceId}   set of the registration keys the device holds           60 d, refreshed
  *   gm:{hmac}       hash deviceId -> {hint, exp, f?}                 last exp + 1 d
  *   gh:{hmac}       last Gmail historyId pushed for the address               8 d, refreshed
@@ -25,12 +26,24 @@ export const GRAPH_GRACE_MS = 3_600_000;
 export const HISTORY_TTL_MS = 8 * 86_400_000;
 export const DEDUPE_TTL_MS = 10 * 60_000;
 
-export interface Device {
+/** An iPhone or iPad: pushed through APNs. Records from before Android carry no `platform`. */
+export interface ApnsDevice {
   secretHash: string;
+  platform?: undefined;
   apnsToken: string;
   env: Env;
   gmailMode: GmailMode;
 }
+
+/** An Android phone: pushed through FCM, always as a data message (`gmailMode` is `background`). */
+export interface FcmDevice {
+  secretHash: string;
+  platform: 'fcm';
+  fcmToken: string;
+  gmailMode: GmailMode;
+}
+
+export type Device = ApnsDevice | FcmDevice;
 
 export interface GraphRegistration {
   deviceId: string;
@@ -81,7 +94,11 @@ function parse<T>(raw: string | null, check: (value: Record<string, unknown>) =>
 export async function getDevice(kv: Kv, id: string): Promise<Device | null> {
   return parse<Device>(
     await kv.get(keys.device(id)),
-    (v) => typeof v.secretHash === 'string' && typeof v.apnsToken === 'string' && typeof v.env === 'string',
+    (v) =>
+      typeof v.secretHash === 'string' &&
+      (v.platform === 'fcm'
+        ? typeof v.fcmToken === 'string'
+        : v.platform === undefined && typeof v.apnsToken === 'string' && typeof v.env === 'string'),
   );
 }
 

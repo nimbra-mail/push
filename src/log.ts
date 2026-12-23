@@ -9,11 +9,14 @@ export interface LogFields {
   provider?: 'gmail' | 'graph';
   count?: number;
   apnsReason?: string;
+  /** FCM's error code (UNREGISTERED, INVALID_ARGUMENT, ...). */
+  fcmError?: string;
   ms?: number;
 }
 
 const WORD = /^[A-Za-z][A-Za-z0-9_.:/-]{0,47}$/;
 const REASON = /^[A-Za-z]{1,48}$/;
+const FCM_ERROR = /^[A-Z][A-Z_]{0,47}$/;
 
 function word(value: unknown): string | undefined {
   return typeof value === 'string' && WORD.test(value) ? value : undefined;
@@ -38,6 +41,7 @@ export function logLine(fields: LogFields): string {
   if (typeof fields.apnsReason === 'string' && REASON.test(fields.apnsReason)) {
     line.apnsReason = fields.apnsReason;
   }
+  if (typeof fields.fcmError === 'string' && FCM_ERROR.test(fields.fcmError)) line.fcmError = fields.fcmError;
   const ms = num(fields.ms);
   if (ms !== undefined) line.ms = ms;
   return JSON.stringify(line);
