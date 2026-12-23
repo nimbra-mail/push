@@ -3,6 +3,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWTPayload
 import { vi } from 'vitest';
 import type { ApnsResult, ApnsSender, ApnsTarget, Push } from '../src/apns.js';
 import type { Deps } from '../src/deps.js';
+import type { FcmMessage, FcmResult, FcmSender } from '../src/fcm.js';
 import { MemoryKv } from '../src/kv-memory.js';
 import { MemoryRateLimiter } from '../src/ratelimit.js';
 
@@ -27,6 +28,17 @@ export class FakeApns implements ApnsSender {
   }
 }
 
+export class FakeFcm implements FcmSender {
+  readonly sent: { token: string; message: FcmMessage }[] = [];
+  /** Responses to give, in order; then 200. */
+  readonly queue: FcmResult[] = [];
+
+  async send(token: string, message: FcmMessage): Promise<FcmResult> {
+    this.sent.push({ token, message });
+    return this.queue.shift() ?? { status: 200 };
+  }
+}
+
 const pubsubKeys = await generateKeyPair('RS256');
 const pubsubJwk = { ...(await exportJWK(pubsubKeys.publicKey)), kid: 'test-key', alg: 'RS256', use: 'sig' };
 const otherKeys = await generateKeyPair('RS256');
@@ -34,6 +46,7 @@ const otherKeys = await generateKeyPair('RS256');
 export interface TestDeps extends Deps {
   kv: MemoryKv;
   apns: FakeApns;
+  fcm: FakeFcm;
   fetch: ReturnType<typeof vi.fn<typeof fetch>>;
   clock: { now: number };
   /**
@@ -55,6 +68,7 @@ export function makeDeps(): TestDeps {
     kv: new MemoryKv(now),
     limiter: new MemoryRateLimiter(now),
     apns: new FakeApns(),
+    fcm: new FakeFcm(),
     fetch: vi.fn<typeof fetch>(async () => {
       throw new Error('unexpected fetch');
     }),

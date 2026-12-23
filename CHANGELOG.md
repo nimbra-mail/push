@@ -5,6 +5,7 @@ Changes to Nimbra's push relay (push.nimbra.me). The format follows [Keep a Chan
 ## [Unreleased]
 
 ### Added
+- **Android, through Firebase Cloud Messaging.** `POST /v1/devices` takes `{ platform: "fcm", fcmToken }` beside the iOS body (unchanged; `platform` absent is APNs), and every push to such a device goes out over FCM's HTTP v1 API as a data-only message: its `data` is the APNs payload's `n` fields as strings, high priority for new mail and normal for a renew request, with no notification text. FCM's `UNREGISTERED`, `INVALID_ARGUMENT` and `SENDER_ID_MISMATCH` drop the device as APNs' 410 does. It is on when `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL` and `FCM_PRIVATE_KEY` are set; without them Android devices get 501.
 - **Notifications for every folder.** `POST /v1/accounts` takes an optional `folders`: `"inbox"` (the default, so older apps are unchanged) or `"all"`, kept as one flag on the registration. Gmail answers 200 `{ "watch": "inbox" | "all" }`, what the address's one shared watch must cover so every device registered for it hears what it asked for (`DELETE` says the same for the devices left). A Graph registration for every folder must be a subscription to the whole mailbox (`me/messages`), and each of its notifications becomes a silent wake (`"p":"f"`, no message id), coalesced like Gmail's, since the relay cannot tell mail filed in a folder from mail sent or drafted; the app checks for changes and notifies itself. Inbox subscriptions keep their alert per message.
 
 ### Changed

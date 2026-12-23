@@ -11,6 +11,14 @@ export interface Config {
   pubsubAudience: string;
   pubsubServiceAccount: string;
   publicBaseUrl: string;
+  /** Firebase Cloud Messaging for Android, when its three variables are set; else Android devices are refused. */
+  fcm?: FcmConfig;
+}
+
+export interface FcmConfig {
+  projectId: string;
+  clientEmail: string;
+  privateKey: string;
 }
 
 export class ConfigError extends Error {
@@ -30,6 +38,22 @@ function oneOf(env: NodeJS.ProcessEnv, ...names: string[]): string {
     if (value) return value;
   }
   throw new ConfigError(`missing ${names.join(' or ')}`);
+}
+
+const FCM_VARS = ['FCM_PROJECT_ID', 'FCM_CLIENT_EMAIL', 'FCM_PRIVATE_KEY'] as const;
+
+/** FCM's service account: all three variables or none (then FCM is off). */
+function fcmConfig(env: NodeJS.ProcessEnv): FcmConfig | undefined {
+  const set = FCM_VARS.filter((name) => env[name]?.trim());
+  if (set.length === 0) return undefined;
+  if (set.length < FCM_VARS.length) throw new ConfigError(`set all of ${FCM_VARS.join(', ')} or none`);
+  const projectId = required(env, 'FCM_PROJECT_ID');
+  if (!/^[a-z][a-z0-9-]{4,29}$/.test(projectId)) throw new ConfigError('FCM_PROJECT_ID is not a project id');
+  const clientEmail = required(env, 'FCM_CLIENT_EMAIL').toLowerCase();
+  if (!/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(clientEmail)) {
+    throw new ConfigError('FCM_CLIENT_EMAIL is not a service account');
+  }
+  return { projectId, clientEmail, privateKey: required(env, 'FCM_PRIVATE_KEY').replace(/\\n/g, '\n') };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -55,5 +79,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pubsubAudience: required(env, 'PUBSUB_AUDIENCE'),
     pubsubServiceAccount: required(env, 'PUBSUB_SERVICE_ACCOUNT').toLowerCase(),
     publicBaseUrl,
+    fcm: fcmConfig(env),
   };
 }
